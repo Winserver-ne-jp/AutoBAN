@@ -35,7 +35,7 @@ AutoBANは、Windowsのイベントログをもとに不審な認証試行を検
 
 **AutoBAN 最新版ダウンロード**
 
-(https://github.com/Winserver-ne-jp/AutoBAN/releases/latest/download/Winserver-AutoBAN.zip)
+(https://github.com/Winserver-ne-jp/AutoBAN/releases/download/AutoBAN-v1.2.0/Winserver-AutoBAN-v1.2.0.zip)
 
 ## インストール・使用方法
 
