@@ -1,0 +1,32 @@
+{
+  "Agent": {
+    "Name": "AutoBAN",
+    "Version": "1.2.0"
+  },
+  "Thresholds": {
+    "RDP": 3,
+    "NetworkAuth": 10,
+    "MSSQL": 5
+  },
+   "Whitelist": [
+    "127.0.0.1",
+    "192.168.1.100"
+  ],
+  "Firewall": {
+    "RulePrefix": "AutoBan"
+  },
+  "Export": {
+    "Path": "C:\\AutoBan\\Export"
+  },
+  "Runtime": {
+    "TestMode": false,
+    "LookBackHours": 24
+  },
+  "Cleanup": {
+    "Enabled": true,
+    "RetentionDays": 30
+  },
+  "Data": {
+    "Path": "C:\\AutoBan\\Data"
+  }
+}
