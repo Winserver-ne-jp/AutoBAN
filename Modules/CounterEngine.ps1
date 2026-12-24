@@ -2,9 +2,54 @@
 # CounterEngine.ps1
 ############################################################
 
-# メモリキャッシュ
-$script:IPCount  = @{}
-$script:IPSource = @{}
+# 「IP + 検知元」ごとの件数
+# (検知元をまとめて数えると "RDP|NetworkAuth" のようになり、
+#  Config.json の閾値と一致せずBANされないため分けて数える)
+$script:HitCount    = @{}
+$script:IPv6Skipped = 0
+
+############################################################
+# ConvertTo-CountableIP
+# BAN対象にできるIPv4だけを返す。それ以外は $null
+############################################################
+
+function ConvertTo-CountableIP {
+
+    param(
+        [string]$IP
+    )
+
+    if ([string]::IsNullOrWhiteSpace($IP)) {
+        return $null
+    }
+
+    $IP = $IP.Trim()
+
+    # IPv4射影IPv6 (::ffff:203.0.113.1) はIPv4として扱う
+    if ($IP -match '^::ffff:(\d+\.\d+\.\d+\.\d+)$') {
+        $IP = $Matches[1]
+    }
+
+    if (-not (Test-IPv4Address $IP)) {
+
+        if ($IP -like '*:*' -and $IP -ne '::1') {
+            $script:IPv6Skipped++
+        }
+
+        # "-" や "<local machine>" などもここで除外
+        return $null
+    }
+
+    if (
+        (Test-IsPrivateIP $IP) -or
+        $IP -match '^(0|127)\.' -or
+        $IP -match '^169\.254\.'
+    ) {
+        return $null
+    }
+
+    return $IP
+}
 
 ############################################################
 # Add-IPHit
@@ -17,78 +62,13 @@ function Add-IPHit {
         [string]$Source
     )
 
-    if ([string]::IsNullOrWhiteSpace($IP)) {
+    $Target = ConvertTo-CountableIP $IP
+
+    if ($null -eq $Target) {
         return
     }
 
-    # 無効IP除外
-    if ($IP -in @(
-        "-",
-        "127.0.0.1",
-        "::1"
-    )) {
-        return
-    }
-
-    # RFC1918除外
-    if (
-        $IP -match '^10\.' -or
-        $IP -match '^192\.168\.' -or
-        $IP -match '^172\.(1[6-9]|2[0-9]|3[0-1])\.'
-    ) {
-        return
-    }
-
-    # 初回登録
-    if (-not $script:IPCount.ContainsKey($IP)) {
-
-        $script:IPCount[$IP] = 0
-
-        $script:IPSource[$IP] = New-Object System.Collections.ArrayList
-    }
-
-    $script:IPCount[$IP]++
-
-    if (-not $script:IPSource[$IP].Contains($Source)) {
-
-        [void]$script:IPSource[$IP].Add($Source)
-    }
-}
-
-############################################################
-# Get-IPHitCount
-############################################################
-
-function Get-IPHitCount {
-
-    param(
-        [string]$IP
-    )
-
-    if ($script:IPCount.ContainsKey($IP)) {
-
-        return $script:IPCount[$IP]
-    }
-
-    return 0
-}
-
-############################################################
-# Get-IPSource
-############################################################
-
-function Get-IPSource {
-
-    param(
-        [string]$IP
-    )
-
-    if ($script:IPSource.ContainsKey($IP)) {
-
-        return ($script:IPSource[$IP] -join "|")
-    }
-
-    return ""
+    $script:HitCount["$Target|$Source"]++
 }
 
 ############################################################
@@ -97,17 +77,14 @@ function Get-IPSource {
 
 function Get-Offenders {
 
-    $Results = foreach ($Entry in $script:IPCount.GetEnumerator()) {
+    $Results = foreach ($Entry in $script:HitCount.GetEnumerator()) {
+
+        $Parts = $Entry.Key.Split('|')
 
         [PSCustomObject]@{
-
-            IP     = $Entry.Key
-
+            IP     = $Parts[0]
             Count  = $Entry.Value
-
-            Source = (
-                $script:IPSource[$Entry.Key] -join "|"
-            )
+            Source = $Parts[1]
         }
     }
 
@@ -116,28 +93,20 @@ function Get-Offenders {
 }
 
 ############################################################
+# Get-SkippedIPv6Count
+############################################################
+
+function Get-SkippedIPv6Count {
+
+    return $script:IPv6Skipped
+}
+
+############################################################
 # Clear-Counters
 ############################################################
 
 function Clear-Counters {
 
-    $script:IPCount.Clear()
-    $script:IPSource.Clear()
-}
-
-############################################################
-# Get-CounterSummary
-############################################################
-
-function Get-CounterSummary {
-
-    [PSCustomObject]@{
-
-        UniqueIPs = $script:IPCount.Count
-
-        TotalHits = (
-            ($script:IPCount.Values |
-            Measure-Object -Sum).Sum
-        )
-    }
+    $script:HitCount.Clear()
+    $script:IPv6Skipped = 0
 }

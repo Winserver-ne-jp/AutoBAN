@@ -79,11 +79,8 @@ function Get-BanRule {
         -RulePrefix $RulePrefix
 
     Get-NetFirewallRule `
-        -ErrorAction SilentlyContinue |
-
-    Where-Object {
-        $_.DisplayName -eq $RuleName
-    }
+        -DisplayName $RuleName `
+        -ErrorAction SilentlyContinue
 }
 
 ############################################################

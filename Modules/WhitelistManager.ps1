@@ -1,4 +1,4 @@
-# AutoBAN WhitelistManager v1.2 patch
+﻿# AutoBAN WhitelistManager v1.2 patch
 function ConvertTo-WhitelistIPv4Number {
     param([Parameter(Mandatory)][string]$Address)
     $parsed = $null
@@ -49,7 +49,11 @@ function Invoke-AutoBanWhitelistReconcile {
     $ips = @($records | ForEach-Object { $_.IP }) + @($rules | ForEach-Object { $_.DisplayName.Substring(($RulePrefix + '-').Length) })
     foreach ($ip in @($ips | Where-Object { $_ } | Sort-Object -Unique)) {
         try { $whitelisted = Test-AutoBanWhitelisted -IP $ip }
-        catch { throw "Cannot validate existing BAN IP '$ip': $($_.Exception.Message)" }
+        catch {
+            # "AutoBan-Office" のような手動ルールは対象外として触らない
+            Write-Warning "IPではない名前のため対象外 : $RulePrefix-$ip"
+            continue
+        }
         if (-not $whitelisted) { continue }
         $matchingRules = @($rules | Where-Object { $_.DisplayName -eq "$RulePrefix-$ip" })
         foreach ($rule in $matchingRules) {

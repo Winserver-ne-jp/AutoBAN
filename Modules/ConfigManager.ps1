@@ -15,6 +15,26 @@ function Get-AutoBanConfig {
 
     Get-Content `
         $ConfigFile `
-        -Raw |
+        -Raw `
+        -Encoding UTF8 |
         ConvertFrom-Json
+}
+
+############################################################
+# Resolve-AutoBanPath
+############################################################
+
+function Resolve-AutoBanPath {
+
+    param(
+        [string]$Path,
+        [string]$Default
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path))
+    {
+        return $Default
+    }
+
+    return [Environment]::ExpandEnvironmentVariables($Path.Trim())
 }

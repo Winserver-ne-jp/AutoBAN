@@ -1,0 +1,22 @@
+AutoBAN 変更履歴
+
+■v1.4.0
+
+【追加】
+・IIS の FTP サイトへのログイン失敗を検知 (FTP)
+・IIS の基本認証・Windows認証の失敗を検知 (IIS)
+・途中で止まったとき、ログに ERROR を残し終了コード 1 を返す
+・IIS のログの場所を IIS の設定から自動で判別 (共有構成にも対応)
+・Export / Data / Log の Path が空なら AutoBAN.ps1 と同じ場所を使う
+・多重起動の防止
+
+【修正】
+・1件でもBANすると、次回以降の実行がCleanupで停止し、検知もBANもされなくなる
+・同じIPが複数の検知元 (例: RDP と NetworkAuth) に出ると、何回失敗してもBANされない
+・IPv6 や SQL Server の <local machine> が閾値を超えると停止する
+・BAN記録の最後の1件を解除しようとすると停止する
+・"AutoBan-" で始まる手動のファイアウォールルールがあると停止する
+・MSSQL が期間に関係なく、過去のログ全部を数えてしまう
+・SQL のユーザー名に細工をすると、無関係なIPをBANさせられる
+・Config.json の Data.Path / RulePrefix が、BAN記録と自動解除に反映されない
+・集計のためにイベントを毎回2回読んでいた

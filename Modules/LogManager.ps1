@@ -2,11 +2,14 @@
 # LogManager.ps1
 ############################################################
 
+# Config.json の Log.Path があれば AutoBAN.ps1 が上書きする
+$script:AutoBanLogPath = "C:\AutoBAN\Logs"
+
 function Get-LogFile {
 
     param(
         [string]$LogPath =
-            "C:\AutoBAN\Logs"
+            $script:AutoBanLogPath
     )
 
     if (-not (Test-Path $LogPath))
@@ -37,7 +40,7 @@ function Write-Log {
         [string]$Level = "INFO",
 
         [string]$LogPath =
-            "C:\AutoBAN\Logs"
+            $script:AutoBanLogPath
     )
 
     $LogFile =

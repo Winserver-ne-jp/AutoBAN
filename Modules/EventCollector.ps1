@@ -11,54 +11,28 @@
 function Get-SecurityEvents {
 
     param(
-        [int]$LookBackHours = 24,
-
-        [string]$DataPath =
-            "C:\AutoBAN\Data"
+        [int]$LookBackHours = 24
     )
 
-    $State =
-        Get-State `
-            -DataPath $DataPath
+    try {
 
-    $Events = @()
-
-    #
-    # 初回実行
-    #
-    if (
-        $null -eq $State -or
-        $State.LastSecurityRecordId -eq 0
-    )
-    {
-        $Events =
-            Get-WinEvent `
-                -FilterHashtable @{
-                    LogName   = 'Security'
-                    Id        = 4625
-                    StartTime = (
-                        Get-Date
-                    ).AddHours(
-                        -$LookBackHours
-                    )
-                } `
-                -ErrorAction SilentlyContinue
+        Get-WinEvent `
+            -FilterHashtable @{
+                LogName   = 'Security'
+                Id        = 4625
+                StartTime = (Get-Date).AddHours(-$LookBackHours)
+            } `
+            -ErrorAction Stop
     }
-   else
-    {
-        $StartTime = (Get-Date).AddHours(-$LookBackHours)
+    catch {
 
-        $Events =
-            Get-WinEvent `
-                -FilterHashtable @{
-                    LogName   = 'Security'
-                    Id        = 4625
-                    StartTime = $StartTime
-                } `
-                -ErrorAction SilentlyContinue
+        # 0件もエラー扱いで返るため、本当の失敗だけ知らせる
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*')
+        {
+            Write-Warning "セキュリティログを読めません : $($_.Exception.Message)"
+            Write-Log -Level "ERROR" -Message "Security log read failed : $($_.Exception.Message)"
+        }
     }
-
-    return $Events
 }
 
 ############################################################
@@ -80,8 +54,7 @@ function Get-RDPAndNetworkEvents {
 
     $RawEvents =
         Get-SecurityEvents `
-            -LookBackHours $LookBackHours `
-            -DataPath $DataPath
+            -LookBackHours $LookBackHours
 
     foreach ($Event in $RawEvents)
     {
@@ -177,6 +150,10 @@ function Get-RDPAndNetworkEvents {
 
 function Get-MSSQLEvents {
 
+    param(
+        [int]$LookBackHours = 24
+    )
+
     $Results =
         New-Object `
         System.Collections.ArrayList
@@ -184,139 +161,112 @@ function Get-MSSQLEvents {
     $SqlRoot =
         "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL"
 
-    if (
-        -not (
-            Test-Path $SqlRoot
-        )
-    )
+    if (-not (Test-Path $SqlRoot))
     {
         return $Results
     }
 
-    try {
+    $Cutoff = (Get-Date).AddHours(-$LookBackHours)
 
-        $Instances =
-            Get-ItemProperty `
-                $SqlRoot `
-                -ErrorAction Stop
+    $Instances =
+        (Get-ItemProperty $SqlRoot).PSObject.Properties |
+        Where-Object { $_.Name -notmatch '^PS' }
 
-        $Instances.PSObject.Properties |
-        Where-Object {
-            $_.Name -notmatch '^PS'
-        } |
-        ForEach-Object {
-
-            $InstanceId =
-                $_.Value
+    foreach ($Instance in $Instances)
+    {
+        try {
 
             $ParamPath =
-                "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$InstanceId\MSSQLServer\Parameters"
+                "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$($Instance.Value)\MSSQLServer\Parameters"
 
-            if (
-                -not (
-                    Test-Path $ParamPath
-                )
-            )
-            {
-                return
-            }
+            if (-not (Test-Path $ParamPath)) { continue }
 
-            $Params =
-                Get-ItemProperty `
-                    $ParamPath
-
-            if (
-                -not $Params.SQLArg1
-            )
-            {
-                return
-            }
-
+            # -e がエラーログの場所 (SQLArg1とは限らない)
             $ErrorLog =
-                $Params.SQLArg1 `
-                -replace '^-e'
+                (Get-ItemProperty $ParamPath).PSObject.Properties |
+                Where-Object { $_.Name -like 'SQLArg*' -and $_.Value -like '-e*' } |
+                Select-Object -First 1 |
+                ForEach-Object { $_.Value.Substring(2).Trim() }
 
-            if (
-                -not (
-                    Test-Path $ErrorLog
-                )
-            )
+            if (-not $ErrorLog) { continue }
+
+            foreach ($File in @(Get-RecentLogFiles -Path (Split-Path $ErrorLog) -Filter 'ERRORLOG*' -Cutoff $Cutoff))
             {
-                return
-            }
-
-            Get-ChildItem `
-                (Split-Path $ErrorLog) `
-                -Filter "ERRORLOG*" |
-
-            ForEach-Object {
-
-                Select-String `
-                    -Path $_.FullName `
-                    -Pattern "Login failed for user" |
-
-                ForEach-Object {
-
-                    $Line =
-                        $_.Line
-
-                    $ClientIP =
-                        $null
-
-                    if (
-                        $Line -match
-                        '\[CLIENT:\s*([^\]]+)\]'
-                    )
-                    {
-                        $ClientIP =
-                            $Matches[1].Trim()
-                    }
-
-                    elseif (
-                        $Line -match
-                        '\[クライアント:\s*([^\]]+)\]'
-                    )
-                    {
-                        $ClientIP =
-                            $Matches[1].Trim()
-                    }
-
-                    if (
-                        [string]::IsNullOrWhiteSpace(
-                            $ClientIP
-                        )
-                    )
-                    {
-                        return
-                    }
-
-                    [void]$Results.Add(
-
-                        [PSCustomObject]@{
-
-                            RecordId = 0
-
-                            IP =
-                                $ClientIP
-
-                            Source =
-                                "MSSQL"
-
-                            User =
-                                ""
-
-                            EventTime =
-                                $null
-                        }
-                    )
-                }
+                Read-MSSQLErrorLog -Path $File.FullName -Cutoff $Cutoff -Results $Results
             }
         }
-    }
-    catch {
+        catch {
+
+            Write-Warning "MSSQLログを読めません ($($Instance.Name)) : $($_.Exception.Message)"
+            Write-Log -Level "ERROR" -Message "MSSQL log read failed ($($Instance.Name)) : $($_.Exception.Message)"
+        }
     }
 
     return $Results
+}
+
+############################################################
+# Read-MSSQLErrorLog
+############################################################
+
+function Read-MSSQLErrorLog {
+
+    param(
+        [string]$Path,
+        [datetime]$Cutoff,
+        [System.Collections.ArrayList]$Results
+    )
+
+    $Reader = Open-SharedLog -Path $Path
+
+    try {
+
+        while ($null -ne ($Line = $Reader.ReadLine()))
+        {
+            if (
+                -not $Line.Contains('Login failed for user') -and
+                -not $Line.Contains('ログインできませんでした')
+            )
+            {
+                continue
+            }
+
+            # 行末のタグだけを見る。
+            # 途中も見るとユーザー名に "[CLIENT: x.x.x.x]" と入れるだけで
+            # 他人のIPをBANさせられるため
+            if ($Line -notmatch '\[(?:CLIENT|クライアント):\s*([^\[\]]+)\]\s*$')
+            {
+                continue
+            }
+
+            $ClientIP = $Matches[1].Trim()
+
+            # 日時を読めない行、期間外の行は数えない
+            $Time = [datetime]::MinValue
+
+            if (
+                $Line.Length -lt 19 -or
+                -not [datetime]::TryParse($Line.Substring(0, 19), [ref]$Time) -or
+                $Time -lt $Cutoff
+            )
+            {
+                continue
+            }
+
+            [void]$Results.Add(
+                [PSCustomObject]@{
+                    RecordId  = 0
+                    IP        = $ClientIP
+                    Source    = "MSSQL"
+                    User      = ""
+                    EventTime = $Time
+                }
+            )
+        }
+    }
+    finally {
+        $Reader.Dispose()
+    }
 }
 
 ############################################################
@@ -329,65 +279,27 @@ function Get-AutoBanEvents {
         [int]$LookBackHours = 24,
 
         [string]$DataPath =
-            "C:\AutoBAN\Data"
+            "C:\AutoBAN\Data",
+
+        # Config.json 全体 (FTP / IIS の設定を見る)
+        $Config = $null
     )
 
-    $Results =
-        New-Object `
-        System.Collections.ArrayList
+    Get-RDPAndNetworkEvents `
+        -LookBackHours $LookBackHours `
+        -DataPath $DataPath
 
-    foreach (
-        $Event in (
-            Get-RDPAndNetworkEvents `
-                -LookBackHours `
-                $LookBackHours `
-                -DataPath `
-                $DataPath
-        )
-    )
+    Get-MSSQLEvents `
+        -LookBackHours $LookBackHours
+
+    foreach ($Kind in 'FTP', 'IIS')
     {
-        [void]$Results.Add(
-            $Event
-        )
+        if (Test-SourceEnabled -Config $Config -Source $Kind)
+        {
+            Get-W3CAuthEvents `
+                -Kind $Kind `
+                -LookBackHours $LookBackHours `
+                -LogPaths @($Config.$Kind.LogPaths | Where-Object { $_ })
+        }
     }
-
-    foreach (
-        $Event in (
-            Get-MSSQLEvents
-        )
-    )
-    {
-        [void]$Results.Add(
-            $Event
-        )
-    }
-
-    return $Results
-}
-
-############################################################
-# Get-AutoBanSummary
-##########################################
-
-function Get-AutoBanSummary {
-
-    param(
-        [int]$LookBackHours = 24,
-
-        [string]$DataPath =
-            "C:\AutoBAN\Data"
-    )
-
-    Get-AutoBanEvents `
-        -LookBackHours `
-        $LookBackHours `
-        -DataPath `
-        $DataPath |
-
-    Group-Object `
-        Source |
-
-    Select-Object `
-        Name,
-        Count
 }

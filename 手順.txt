@@ -15,30 +15,41 @@
    ・ホワイトリスト（除外設定）の追加
         管理者自身のIPやローカル環境、社内からの接続が誤ってブロックされないよう、Whitelist 配列にIPアドレスを追加します。
    ・パスの確認
-        Export.Path や Data.Path が移行先のフォルダ構成（例: C:\AutoBan\...）と一致しているか確認します。
+        Export.Path / Data.Path / Log.Path は空 "" のままで構いません。AutoBAN.ps1 と同じ場所の Export / Data / Logs を使います。
+        （Dドライブなど、どこに置いてもそのまま動きます。別の場所に保存したいときだけ指定してください）
 
 【設定例 (Config.json)】
 {
   "Agent": {
     "Name": "AutoBAN",
-    "Version": "1.2.0"
+    "Version": "1.4.0"
   },
   "Thresholds": {
     "RDP": 3,
     "NetworkAuth": 10,
-    "MSSQL": 5
+    "MSSQL": 5,
+    "FTP": 5,
+    "IIS": 10
   },
   "Whitelist": [
     "127.0.0.1",
     "192.168.1.100",
-    "接続先サーバーのIPアドレス",
-    "管理者のIPアドレス"　　　　　　(※https://www.cman.jp/network/support/go_access.cgi等でご確認いただけます)
+    "203.0.113.10",
+    "198.51.100.0/24"
   ],
+  "FTP": {
+    "Enabled": true,
+    "LogPaths": []
+  },
+  "IIS": {
+    "Enabled": true,
+    "LogPaths": []
+  },
   "Firewall": {
     "RulePrefix": "AutoBan"
   },
   "Export": {
-    "Path": "C:\\AutoBan\Export"
+    "Path": ""
   },
   "Runtime": {
     "TestMode": false,
@@ -49,9 +60,37 @@
     "RetentionDays": 30
   },
   "Data": {
-    "Path": "C:\\AutoBan\Data"
+    "Path": ""
+  },
+  "Log": {
+    "Path": ""
   }
 }
+
+　※ Whitelist の 203.0.113.10 と 198.51.100.0/24 は記入例です。管理者やサーバーのIPアドレスに置き換えてください。
+　　(ご自身のIPは https://www.cman.jp/network/support/go_access.cgi 等でご確認いただけます)
+　※ パスの「\」は必ず「\\」と2つ重ねて書いてください。1つだと設定を読み込めません。
+　※ Thresholds は「LookBackHours の時間内に何回失敗したらブロックするか」です。検知元ごとに別々に数えます。
+
+　■FTP / IIS の検知について (v1.4.0 で追加)
+　　・FTP ： IIS の FTP サイトでログインに失敗した回数を数えます (PASS に対する応答 530)。
+　　　　　　 FileZilla Server など、IIS 以外の FTP サーバーには対応していません。
+　　・IIS ： 基本認証・Windows認証でログインに失敗した回数を数えます (401.1)。
+　　　　　　 WordPress など、サイト独自のログイン画面での失敗は検知できません。
+　　・ログの場所は IIS の設定から自動で探します。通常 LogPaths は空 [] のままで構いません。
+　　　IIS の「共有構成」を使っている場合は共有先の設定を読みます。タスクの実行アカウントに共有先の読み取り権限が必要です。
+　　　自動で見つからない場合だけ、ログのあるフォルダを指定します。
+　　　　例： "LogPaths": ["D:\\Logs\\W3SVC1"]
+　　・IIS のログ形式は「W3C」にし、次の項目を出力してください (いずれも IIS の既定で有効です)。
+　　　　date, time, c-ip, sc-status, sc-substatus, sc-win32-status
+　　・使わない場合は "Enabled": false にします。
+　　・IIS がログを書き出すまで時間差があるため、ブロックまで少し遅れることがあります。
+　　・CDN やロードバランサーの後ろにあるサーバーでは、ログの接続元が CDN 等の IP になります。
+　　　全利用者がブロックされる恐れがあるため、IIS の検知を無効にするか、CDN 等の IP を Whitelist に入れてください。
+
+　■最初はテストモードで確認してください
+　　Runtime.TestMode を true にすると、ブロックせずに対象のIPだけを "[TEST BAN]" と表示します。
+　　自分のIPが出ていないことを確認してから false に戻してください。
 
 4．セットアップ
 　　
@@ -128,3 +167,11 @@
 2．Config.json内Whitelist配列の確認
 
 　Config.json内Whitelist 配列のIPアドレスも移行先サーバーのIPアドレスに変更してください。(■新規設定方法 3．参照)
+
+
+■v1.3.0 以前から更新する場合
+
+1．Config.json と Data フォルダをバックアップします。
+2．AutoBAN.ps1 と Modules フォルダを新しいものに置き換えます。Data フォルダは置き換えず、そのまま使ってください。
+3．今の Config.json の Thresholds に "FTP": 5 と "IIS": 10 を追加します (追加しない場合、FTP / IIS の検知は動きません)。
+4．TestMode を true にして一度手動で実行し、結果を確認してから false に戻します。
